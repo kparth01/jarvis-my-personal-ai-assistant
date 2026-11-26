@@ -2,11 +2,13 @@ import requests
 from tools.web_search import WebSearch
 from tools.file_ops import FileOps
 from tools.calculator import Calculator
+from tools.os_command_tool import OperatingSystemCommands
 from ollama import chat
 from llm.default_handler import DefaultHandler
 from llm.model_handler_base import ModelResponse
 from llm.qwen_handler import QwenHandler
 
+MAX_ATTEMPT = 99
 
 QWEN_SMART_MODEL = "qwen3.5:9b"
 QWEN_SMALL_MODEL = "qwen2.5-coder:14b"
@@ -166,7 +168,35 @@ tool_schemas = [
                 }
             }
         }
-    }
+    },
+        {
+        "type": "function",
+        "function": {
+            "name": "run_command",
+            "description": "Execute a shell command on Parth's machine and return its output. Use only when Parth explicitly asks to run a command or needs system information that requires one.",
+            "parameters": {
+                "type": "object",
+                "required": ["command"],
+                "properties": {
+                    "command": {
+                        "type": "string",
+                        "description": "The exact shell command to execute, e.g. 'ls -la ~/Downloads' or 'df -h'"
+                    }
+                }
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_os_info",
+            "description": "Get details about the operating system: system name, release, version, machine architecture and processor. Call this before run_command if the OS is unknown, so the command uses the right syntax.",
+            "parameters": {
+                "type": "object",
+                "properties": {}
+            }
+        }
+    },
 ]
 
 HANDLERS = {
@@ -189,11 +219,13 @@ class LLMCall():
             "subtract": Calculator().subtract,
             "multiply": Calculator().multiply,
             "divide": Calculator().divide,
+            "run_command": OperatingSystemCommands().run_command,
+            "get_os_info": OperatingSystemCommands().get_os_info,
         }
         self.active_model = QWEN_SMART_MODEL
 
 
-    def _generate_topic(self, transcript: str) -> str:
+    def generate_topic(self, transcript: str) -> str:
         """Generate a topic for the users chat based on first message"""
         prompt = [
             {"role": "user",
@@ -203,11 +235,13 @@ class LLMCall():
         result = chat(model=QWEN_GENERAL, messages=prompt)
         return result.message.content.strip()
     
-    def generate_response(self, transcript: str) -> tuple[str, str | None]:
+    def generate_response(self, transcript: str, conv_hist: []) -> tuple[str, str | None]:
         topic: str = ""
         if len(self.context) == 0:
             self.context.append({"role": "system", "content": SYSTEM_MESSAGE})
-            topic = self._generate_topic(transcript=transcript)
+            topic = self.generate_topic(transcript=transcript)
+            if len(conv_hist) > 0:
+                self.context.extend(conv_hist)
             
 
         self.context.append({
@@ -215,62 +249,69 @@ class LLMCall():
                 "content": transcript
             })
 
-        response = chat(model=self.active_model, 
-                        messages=self.context, 
-                        tools=tool_schemas,
-                        options={"temperature": 0.1},
-                        stream=False
-                    )
-        
-        if self.active_model == QWEN_GENERAL:
-            handler = HANDLERS.get(QWEN_GENERAL, DefaultHandler())
-            model_response: ModelResponse = handler.parse(response=response)
-        
-        elif self.active_model == QWEN_SMART_MODEL:
-            handler = HANDLERS.get(QWEN_SMART_MODEL, QwenHandler())
-            model_response: ModelResponse = handler.parse(response=response)
 
-        if model_response.tool_calls:
-            self.context.append(self.to_ollama_message(model_response))
+        for step in range(0, MAX_ATTEMPT):
 
-        if model_response.tool_calls:
-            tool_calls = model_response.tool_calls
-            tool_result = []
-            for tool_call in tool_calls:
-                print("Invoking tool call: ", tool_call.name)
-                tool_name = tool_call.name
-                tool_args = tool_call.arguments
+            response = chat(model=self.active_model, 
+                            messages=self.context, 
+                            tools=tool_schemas,
+                            options={"temperature": 0.1},
+                            stream=False
+                        )
+            
+            if self.active_model == QWEN_GENERAL:
+                handler = HANDLERS.get(QWEN_GENERAL, DefaultHandler())
+                model_response: ModelResponse = handler.parse(response=response)
+            
+            elif self.active_model == QWEN_SMART_MODEL:
+                handler = HANDLERS.get(QWEN_SMART_MODEL, QwenHandler())
+                model_response: ModelResponse = handler.parse(response=response)
 
-                tool_fn = self.available_tools.get(tool_name)
-                if not tool_fn:
-                    return f"Tool not found {tool_name}"
 
-                
-                result = tool_fn(**tool_args)
-                print(result)
-                tool_result.append(result)
-
+            if step > 0 and model_response.tool_calls is None:
                 self.context.append({
-                    "role": "tool",
-                    "content": str(result),
+                    "role": "user",
+                    "content": f"Summarize this final response from all the context in 2-3 sentence in professional tone. Don't put codes there."
                 })
 
-            # tool_response = " ".join(tool_result) if len(tool_result) > 0 else "" 
+                final_response = chat(model=RESPONSE_MODEL, messages=self.context)
 
-            self.context.append({
-                "role": "user",
-                "content": f"Summarize this final response from all the tool calls in 2-3 sentence in professional tone. Don't put codes there."
-            })
+                text = final_response.message.content
+                self.context.append({ "role": "assistant", "content": text})
+                return text, topic
 
-            final_response = chat(model=RESPONSE_MODEL, messages=self.context)
+            if model_response.tool_calls:
+                self.context.append(self.to_ollama_message(model_response))
+                tool_calls = model_response.tool_calls
+                tool_result = []
+                for tool_call in tool_calls:
+                    try:
+                        print("Invoking tool call: ", tool_call.name)
+                        tool_name = tool_call.name
+                        tool_args = tool_call.arguments
+        
+                        tool_fn = self.available_tools.get(tool_name)
+                        if not tool_fn:
+                            return f"Tool not found {tool_name}"
+        
+                        
+                        result = tool_fn(**tool_args)
+                        print(result)
+                        tool_result.append(result)
+        
+                        self.context.append({
+                            "role": "tool",
+                            "content": str(result),
+                        })
+                    except Exception as e:
+                        print(f"Tool call failed for : {tool_call.name} Error: {e}")
+                        self.context.append({
+                            "role": "tool",
+                            "content": f"Tool call failed for : {tool_call.name}",
+                        })
 
-            text = final_response.message.content
-            self.context.append({ "role": "assistant", "content": text})
-            return text, topic
-                    
-        else:
-            text = response.message.content
-            return text, topic
+                    # tool_response = " ".join(tool_result) if len(tool_result) > 0 else "" 
+
     
     def to_ollama_message(self, response: ModelResponse) -> dict:
         msg = {

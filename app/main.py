@@ -13,6 +13,8 @@ from db.database import SessionLocal
 from db.models import Chat
 import logging
 import uuid
+from api.models.delete_chat_request import DeleteChatRequest
+
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -62,27 +64,44 @@ async def chat(audio: UploadFile = File(...)) -> FileResponse:
 @app.post("/chat")
 async def chat_pipeline(message: UserMessage):
     """Text-only endpoint: send a message, get a text reply."""
-    reply_text, topic = llm.generate_response(message.content)
-    update_chat(message, reply_text, topic)
+    chat_history = get_chat_history(message.session_id)
+    conv_hist = json.loads(chat_history.get("messages"))
+    reply_text, topic = llm.generate_response(message.content, conv_hist=conv_hist)
+    chat: Chat = update_chat(message, reply_text, topic)
     return JSONResponse(
         content={"role": "assistant", 
                  "reply": reply_text,
-                 "topic": topic}
+                 "topic": chat.topic}
     )
 
 
 @app.post("/add-new")
-async def add_new(message: UserMessage):
+async def add_new():
     """Add new blank chat when user initializes new chats"""
-    chat: Chat = create_chat(message, topic="New Chat")
-    return {"status": "New chat created"}
+    chat: Chat = create_chat(topic="New Chat")
+    return JSONResponse(content={
+            "topic": chat["topic"],
+            "sessionId": chat["session_id"],
+            "messages": chat["messages"]
+        }
+    )
+
+
+@app.post("/delete-chat")
+async def delete_chat(delete_chat_request: DeleteChatRequest):
+    from fastapi import HTTPException
+    """Delete the chats by user-id"""
+    result: bool = delete_chat_session(chat_id=delete_chat_request.chat_id)
+    if not result:
+        raise HTTPException(status_code=404, detail="Chat not found")
+    return { "deleted": True }
 
 
 @app.delete("/context")
 async def reset_context():
     """Clear the LLM conversation context."""
     llm.context.clear()
-    return {"status": "context cleared"}
+    return { "status": "context cleared" }
 
 
 @app.get("/chat-history")
@@ -102,7 +121,11 @@ async def chat_history():
 async def chat_history(message: UserMessage):
     """Return historic messages for selected chats based on session id"""
     chat_messages_hist = get_chat_history(message.session_id)
-    messages_ob = json.loads(chat_messages_hist["messages"])
+    if chat_messages_hist.get("messages") is not None and len(str(chat_messages_hist.get("messages"))) > 0:
+        messages_ob = json.loads(chat_messages_hist.get("messages"))
+    else:
+        messages_ob = []
+
     return JSONResponse(
         content={
             "topic": chat_messages_hist["topic"],
@@ -112,7 +135,7 @@ async def chat_history(message: UserMessage):
     )
 
 
-def update_chat(message: UserMessage, reply_text: str, topic: str):
+def update_chat(message: UserMessage, reply_text: str, topic: str) -> Chat:
     db = SessionLocal()
     try:
         chat = db.query(Chat).filter(Chat.session_id == message.session_id).first()
@@ -129,38 +152,57 @@ def update_chat(message: UserMessage, reply_text: str, topic: str):
             db.add(chat)
             logger.info(f"Creating new chat history with for session_id {message.session_id}")
         else:
-            existing = json.loads(chat.messages)
-            existing.extend([new_message, assistant_message]) 
+            existing = []
+            if len(chat.messages) > 0:
+                if isinstance(chat.messages, str):
+                    existing = json.loads(chat.messages)
+                
+                existing.extend([new_message, assistant_message]) 
+            else:
+                existing.extend([new_message, assistant_message])
+
             chat.messages = json.dumps(existing)
             logger.info(f"Updating new chat history with for session_id {message.session_id}")
+            
+            if chat.topic is None or len(chat.topic) == 0 or chat.topic == "New Chat":
+                chat.topic = llm.generate_topic(chat.messages)
 
+            db.commit()
+            db.refresh(chat)
+            return chat
     except Exception as e:
         logger.error(f"Error occured while creating or updating chat history "
-        "for session_id {message.session_id}")
+        "for session_id {message.session_id} error: {e}")
     finally:
-        db.commit()
         db.close()
 
 
-def create_chat(message: UserMessage, topic: str) -> Chat:
+def create_chat(topic: str) -> Chat:
     db = SessionLocal()
 
     try:
         session_id = str(uuid.uuid4())
         chat = Chat(
             session_id=session_id,
-            topic="",
+            topic=topic,
             messages=""
         )
         db.add(chat)
+        db.commit()
+        db.refresh(chat)
+
         logger.info(f"Creating new chat history with for session_id: {session_id}")
-        return chat
+        return {
+            "topic": chat.topic,
+            "session_id": chat.session_id,
+            "messages": chat.messages,
+        }
     except Exception as e:
         logger.error(f"Error occured while creating or updating chat history "
                 "for session_id {session_id}")
     finally:
-        db.commit()
         db.close()
+
     
         
     
@@ -200,3 +242,25 @@ def get_chat_history(session_id: str):
     finally:
         db.commit()
         db.close()
+
+
+def delete_chat_session(chat_id: str) -> bool:
+    db = SessionLocal()
+    try:
+        
+        chat_messages = db.query(Chat).filter(Chat.session_id == chat_id).first()
+        if chat_messages is None:
+            print(f"No chat found for sessionId : {chat_id}")
+            return False
+        else: 
+            db.delete(chat_messages)
+            db.commit()
+
+        return True
+    except Exception as e:
+        print(f"Error occured while trying to delete the chat: {e}")
+        db.rollback
+        return False
+    finally:
+        db.close()
+        print(f"record delete for chat_id {chat_id}")

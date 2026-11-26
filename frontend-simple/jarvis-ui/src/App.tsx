@@ -5,7 +5,9 @@ import Box from '@mui/material/Box';
 import Link from '@mui/material/Link';
 import Header from './components/layouts/Header'
 import Chat from './components/Chat'
-import Sidebar from './components/layouts/Sidebar'
+import Sidebar from './components/layouts/Sidebar';
+import { Message } from "./types/models";
+
 
 import axios from 'axios';
 
@@ -30,19 +32,29 @@ function Copyright() {
 
 function App() {
   const [topics, setTopics] = useState([]);
-  const [selectedItem, setSelectedItem] = useState([]);
+  const [selectedItem, setSelectedItem] = useState('');
+  const [topic, setTopic] = useState('');
+  const [chatHistory, setChatHistory] = useState<Message[]>([]);
+
 
   useEffect(() => {
+      console.log("Reloading App.jsx....")
       loadData()
   }, [])
 
+  const cleanUp = () => {
+    setChatHistory([]);
+    axios.delete('http://localhost:8000/context');
+  }
+
   const loadData = () => {
+    cleanUp();
+    
     let resp = axios.get('http://localhost:8000/chat-history')
       .then((resp) => {
         const data = resp.data;
         if (data) {
           console.log("Topics loaded from chat-history", data.history);
-
           setTopics(data.history);
           setSelectedItem(data.history[0].sessionId);
         }
@@ -55,8 +67,10 @@ function App() {
       })
   }
 
-  const handleActiveFlag = (selectedItem) => {
+  const handleActiveFlag = (selectedItem: string, selectedTopic: string) => {
     setSelectedItem(selectedItem);
+    setTopic(selectedTopic);
+    cleanUp();
   }
 
   return (
@@ -68,11 +82,16 @@ function App() {
 
           <Sidebar selectedItem={selectedItem} 
             topics={topics}
-            handleActiveFlag={handleActiveFlag} />
+            selectedTopic={topic}
+            handleActiveFlag={handleActiveFlag}
+            reloadTopics={loadData}
+             />
           <Box sx={{ width: '80%', overflow: 'hidden' }}>    
             <Chat
               setTopics={setTopics}
               selectedItem={selectedItem}
+              chatHistory={chatHistory}
+              setChatHistory={setChatHistory}
             />
           </Box>
         </Box>
