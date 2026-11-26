@@ -1,48 +1,39 @@
 import TextFieldComp from "./commons/TextFieldComp";
 import ButtonComp from '../components/commons/ButtonComp';
 import Box from '@mui/material/Box';
-import Container from '@mui/material/Container';
 import axios from 'axios';
 import { useEffect, useRef, useState } from "react";
 import { Message, ChatResponse, ChatMsgHistory } from "../types/models";
 import Avatar from '@mui/material/Avatar';
 import Typography from "@mui/material/Typography";
 
-const Chat = ({ setTopics, selectedItem }: any) => {
+const Chat = ({ setTopics, selectedItem, chatHistory: history, setChatHistory: setHistory }: any) => {
     const [formData, setFormData] = useState({
         message: '',
     });
-    const [history, setHistory] = useState<Message[]>([]);
-    const sessionId = useRef(crypto.randomUUID())
-
+    // const [history, setHistory] = useState<Message[]>([]);
 
     useEffect(() => {
-        setHistory([]);
-        axios.delete('http://localhost:8000/context');
 
-        if (selectedItem && selectedItem.sessionId) {
+        if (selectedItem) {
             const userMsg: Message = {
                 role: 'user',
                 content: '',
                 timestamp: Date.now(),
-                sessionId: selectedItem.sessionId
+                sessionId: selectedItem
             }
 
             axios.post(`http://localhost:8000/chat-history-messages`, userMsg)
                 .then((res) => {
                     console.log("res.data: ", res.data)
                     const data: ChatMsgHistory = res.data;
-
-                    console.log("data", data);
-                    
                     data?.messages.map((element: any, idx: number) => {
-                        console.log(idx)
                         const assistantMsg: Message = {
                             role: element.role,
                             content: element.content,
                             timestamp: Date.now(),
                         };
-                        setHistory(prev => [...prev, assistantMsg]);
+                        setHistory((prev: any) => [...prev, assistantMsg]);
                     })
                 })
             .finally(() => {
@@ -50,6 +41,11 @@ const Chat = ({ setTopics, selectedItem }: any) => {
             });
         }
     }, [selectedItem])
+
+    const cleanUpOnDelete = () => {
+        setHistory([]);
+        axios.delete('http://localhost:8000/context');
+    }
     
     const onChange = (e: any) => {
         setFormData({
@@ -64,10 +60,10 @@ const Chat = ({ setTopics, selectedItem }: any) => {
             role: 'user',
             content: formData.message,
             timestamp: Date.now(),
-            sessionId: selectedItem.sessionId
+            sessionId: selectedItem
         }
         
-        setHistory(prev => [...prev, userMsg])
+        setHistory((prev: any) => [...prev, userMsg])
         setFormData({
             message: ''
         });
@@ -83,8 +79,12 @@ const Chat = ({ setTopics, selectedItem }: any) => {
                 timestamp: Date.now(),
             };
 
-            setTopics((prev: string) => [...prev, data.topic]);
-            setHistory(prev => [...prev, assistantMsg]);
+            setTopics((prev: any[]) =>
+                prev.map((t) =>
+                    t.sessionId === selectedItem ? { ...t, topic: data.topic } : t
+                )
+            );            
+            setHistory((prev: any) => [...prev, assistantMsg]);
 
         })
         .finally(() => {
@@ -109,7 +109,7 @@ const Chat = ({ setTopics, selectedItem }: any) => {
                         gap: 1, 
                         overflowY: 'auto', p: 2 }}
                     >
-                    {history.map((chat, idx) => {
+                    {history.map((chat: any, idx: number) => {
                         const isUser = chat.role === 'user';
                         return (
                             <>
