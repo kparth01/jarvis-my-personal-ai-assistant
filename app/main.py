@@ -65,7 +65,7 @@ async def chat(audio: UploadFile = File(...)) -> FileResponse:
 async def chat_pipeline(message: UserMessage):
     """Text-only endpoint: send a message, get a text reply."""
     chat_history = get_chat_history(message.session_id)
-    conv_hist = json.loads(chat_history.get("messages"))
+    conv_hist = json.loads(chat_history.get("messages") or "[]")
     reply_text, topic = llm.generate_response(message.content, conv_hist=conv_hist)
     chat: Chat = update_chat(message, reply_text, topic)
     return JSONResponse(
