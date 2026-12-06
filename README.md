@@ -82,7 +82,7 @@ The LLM can invoke tools mid-response. Tool results are fed back into context an
 - Python 3.10+
 - Node 18+
 - [Ollama](https://ollama.com) running locally with the required models pulled
-- PostgreSQL running with a `jarvis` schema
+- [Docker](https://www.docker.com/products/docker-desktop/) (runs PostgreSQL)
 - [SearXNG](https://searxng.org) running on port `8888`
 
 ### Pull Ollama models
@@ -93,13 +93,41 @@ ollama pull qwen2.5-coder:14b
 ollama pull gemma4
 ```
 
+### Start PostgreSQL (Docker)
+
+Only Postgres runs in Docker. The app, Ollama, Whisper and the frontend run natively.
+
+```bash
+docker compose up -d          # starts pgvector/pgvector:pg16 on localhost:5432
+docker compose ps             # wait until the container is healthy/running
+```
+
+On first start, `docker/init.sql` creates the `jarvis` schema. Connection details (used by `app/db/database.py` and `app/db/alembic.ini`):
+
+| Setting | Value |
+|---|---|
+| Host / port | `localhost` / `5432` |
+| Database | `jarvis` |
+| User / password | `jarvis` / `pgvector` |
+
+Useful commands:
+
+```bash
+docker compose logs -f postgres                       # view logs
+docker exec -it jarvis-postgres psql -U jarvis jarvis # open a psql shell
+docker compose down                                   # stop (data is kept)
+docker compose down -v                                # stop and wipe all data
+```
+
+If port 5432 is already used by a local Postgres, stop it or change the host port in `docker-compose.yml` (e.g. `"5433:5432"`) and update the URL in both `app/db/database.py` and `app/db/alembic.ini`.
+
 ### Backend
 
 ```bash
 pip install faster-whisper TTS requests python-multipart fastapi uvicorn sqlalchemy alembic psycopg2-binary ollama
 
+(cd app/db && alembic upgrade head)   # run DB migrations
 cd app
-alembic upgrade head          # run DB migrations
 uvicorn main:app --reload     # start API on port 8000
 ```
 
