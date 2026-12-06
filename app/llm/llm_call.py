@@ -32,10 +32,12 @@ You have access to the following tools:
 You must use tools over guessing or hallucinating.
 """
 
-SYSTEM_MESSAGE = MY_INFO + TOOL_INSTRUCTION + " \n"
+SYSTEM_MESSAGE = (
+    MY_INFO + TOOL_INSTRUCTION + " \n"
 "If the user greets you, greet them back warmly. "
 "If the user says bye, tata, see you later, respond with a warm farewell. "
 "Your final spoken reply must be plain-text. No JSON, no markdown, no formatting."
+)
 
 
 tool_schemas = [
@@ -287,10 +289,9 @@ class LLMCall():
                 self.context.append({"role": "assistant", "content": text})
                 return text, topic
 
-            
-            used_tools = True
 
             if model_response.tool_calls:
+                used_tools = True
                 self.context.append(self.to_ollama_message(model_response))
                 tool_calls = model_response.tool_calls
                 tool_result = []
