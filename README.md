@@ -79,7 +79,7 @@ The LLM can invoke tools mid-response. Tool results are fed back into context an
 
 ### Prerequisites
 
-- Python 3.10+
+- Python 3.11 (the pinned `TTS` package supports Python 3.9–3.11 only; 3.12+ fails to install)
 - Node 18+
 - [Ollama](https://ollama.com) running locally with the required models pulled
 - [Docker](https://www.docker.com/products/docker-desktop/) (runs PostgreSQL)
@@ -124,6 +124,8 @@ If port 5432 is already used by a local Postgres, stop it or change the host por
 ### Backend
 
 ```bash
+python3.11 -m venv .venv
+source .venv/bin/activate
 pip install -r requirements.txt   # pinned versions (includes the setuptools pin TTS needs)
 
 (cd app/db && alembic upgrade head)   # run DB migrations
