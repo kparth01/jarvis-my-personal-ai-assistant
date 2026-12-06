@@ -253,3 +253,23 @@ body::after {
   font-size: 9px; letter-spacing: 0.1em; color: rgba(0,212,255,0.24);
 }
 .hud-ticker { color: rgba(0,212,255,0.3); letter-spacing: 0.07em; }
+
+/* ── Chat list / backend status ───────────────────────────────────────────── */
+.status-dot.offline { background: #ff4d4d; animation: none; }
+.chats-title { display: flex; align-items: center; justify-content: space-between; }
+.chat-new-btn {
+  background: transparent; border: 1px solid var(--panel-border); color: var(--cyan);
+  font-family: inherit; font-size: 8px; letter-spacing: 0.15em; padding: 2px 6px; cursor: pointer;
+}
+.chat-new-btn:hover { background: rgba(0,212,255,0.08); }
+.chat-list { display: flex; flex-direction: column; gap: 2px; overflow-y: auto; min-height: 0; flex: 1; }
+.chat-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  padding: 5px 6px; font-size: 10px; color: rgba(0,212,255,0.55);
+  border-left: 2px solid transparent; cursor: pointer;
+}
+.chat-item:hover { background: rgba(0,212,255,0.05); }
+.chat-item.active { color: var(--cyan); border-left-color: var(--cyan); background: rgba(0,212,255,0.08); }
+.chat-topic { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-del { background: none; border: none; color: rgba(0,212,255,0.4); cursor: pointer; font-size: 14px; line-height: 1; }
+.chat-del:hover { color: #ff4d4d; }

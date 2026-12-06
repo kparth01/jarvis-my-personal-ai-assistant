@@ -1,6 +1,6 @@
-import type { Message, VitalMetric, Tool } from '../types'
+import type { Message, VitalMetric, Tool, ChatSummary } from '../types'
 import { ChatStore } from '../state/ChatStore'
-import { sendVoiceAudio } from '../api/client'
+import { sendVoiceAudio, checkHealth } from '../api/client'
 
 const VITALS: VitalMetric[] = [
   { id: 'cpu', label: 'CPU LOAD', value: 34, min: 18, max: 58 },
@@ -17,13 +17,7 @@ const TOOLS: Tool[] = [
   { id: 'cal',    name: 'Calendar',       active: false, ping: 'standby' },
 ]
 
-const MEMORY_ITEMS = [
-  { tag: 'REACH',  text: 'Post 5/30 → 12.2k views' },
-  { tag: 'SERIES', text: 'Interviewer · SysD · 30 reels' },
-  { tag: 'STACK',  text: 'Java · Spring Boot · 10yr exp' },
-  { tag: 'NODE',   text: 'Singapore · @atechjoint' },
-  { tag: 'NEXT',   text: 'Checkpoint at post 15/30' },
-]
+const GREETING = 'Good evening, Parth. All systems nominal. How may I assist?'
 
 const TICKERS = [
   'SCANNING MEMORY INDEX...',
@@ -56,12 +50,15 @@ export class HUDScreen {
     this.el.id = 'hud'
     this.el.innerHTML = this.template()
 
-    this.chatStore = new ChatStore(
-      (msgs) => this.renderMessages(msgs),
-      (typing) => this.setTyping(typing)
-    )
+    this.chatStore = new ChatStore({
+      onMessages: (msgs) => this.renderMessages(msgs),
+      onTyping: (typing) => this.setTyping(typing),
+      onChats: (chats, activeId) => this.renderChats(chats, activeId),
+    })
 
     this.bindEvents()
+    this.startHealthCheck()
+    void this.loadChats()
     this.initArc()
     this.startTimers()
     this.startVitalFlicker()
@@ -106,7 +103,7 @@ export class HUDScreen {
           <div class="chat-log" id="chat-log">
             <div class="msg msg-j">
               <div class="msg-who">JARVIS</div>
-              Good evening, Parth. All systems nominal. How may I assist?
+              ${GREETING}
             </div>
           </div>
           <div class="typing-dots" id="typing-dots" style="display:none">
@@ -135,12 +132,10 @@ export class HUDScreen {
             </div>
           `).join('')}
 
-          <div class="panel-title" style="margin-top:10px">Memory context</div>
-          ${MEMORY_ITEMS.map(m => `
-            <div class="mem-item">
-              <span class="mem-tag">${m.tag}</span>${m.text}
-            </div>
-          `).join('')}
+          <div class="panel-title chats-title" style="margin-top:10px">
+            Chats <button id="new-chat-btn" class="chat-new-btn" title="New chat">+ NEW</button>
+          </div>
+          <div class="chat-list" id="chat-list"></div>
         </div>
       </div>
 
@@ -175,12 +170,82 @@ export class HUDScreen {
       if (this.isRecording) this.stopRecording()
       else this.startRecording()
     })
+
+    this.el.querySelector<HTMLButtonElement>('#new-chat-btn')!
+      .addEventListener('click', () => {
+        this.run(() => this.chatStore.newChat())
+      })
+
+    // delegated: select / delete a chat from the list
+    this.el.querySelector<HTMLDivElement>('#chat-list')!
+      .addEventListener('click', (e) => {
+        const target = e.target as HTMLElement
+        const del = target.closest<HTMLElement>('.chat-del')
+        const item = target.closest<HTMLElement>('.chat-item')
+        if (!item) return
+        const id = item.dataset.id!
+        if (del) {
+          this.run(() => this.chatStore.remove(id))
+        } else if (id !== this.chatStore.getActiveId()) {
+          this.run(() => this.chatStore.select(id))
+        }
+      })
+  }
+
+  // ── Chats (history, new, delete) ──────────────────────────────────────────
+
+  private async loadChats(): Promise<void> {
+    await this.run(() => this.chatStore.init())
+  }
+
+  /** Run a store action and surface backend failures in the chat log. */
+  private async run(action: () => Promise<void>): Promise<void> {
+    try {
+      await action()
+    } catch (err) {
+      this.appendSystemMessage(
+        'assistant',
+        `System error: ${err instanceof Error ? err.message : 'Request failed'}`
+      )
+    }
+  }
+
+  private renderChats(chats: ChatSummary[], activeId: string | null): void {
+    const list = this.el.querySelector<HTMLDivElement>('#chat-list')!
+    list.innerHTML = chats.map(c => `
+      <div class="chat-item ${c.sessionId === activeId ? 'active' : ''}" data-id="${this.escapeHtml(c.sessionId)}">
+        <span class="chat-topic">${this.escapeHtml(c.topic || 'New Chat')}</span>
+        <button class="chat-del" title="Delete chat">&times;</button>
+      </div>
+    `).join('')
+  }
+
+  // ── Backend health ────────────────────────────────────────────────────────
+
+  private startHealthCheck(): void {
+    const tick = async () => {
+      const ok = await checkHealth()
+      const txt = this.el.querySelector<HTMLElement>('.status-txt')
+      const dot = this.el.querySelector<HTMLElement>('.status-dot')
+      if (txt) txt.textContent = ok ? 'ALL SYSTEMS NOMINAL' : 'BACKEND OFFLINE'
+      if (dot) dot.classList.toggle('offline', !ok)
+    }
+    void tick()
+    setInterval(tick, 10000)
   }
 
   // ── Chat rendering ────────────────────────────────────────────────────────
 
   private renderMessages(messages: Message[]): void {
     const log = this.el.querySelector<HTMLDivElement>('#chat-log')!
+    if (messages.length === 0) {
+      log.innerHTML = `
+        <div class="msg msg-j">
+          <div class="msg-who">JARVIS</div>
+          ${GREETING}
+        </div>`
+      return
+    }
     log.innerHTML = messages.map(m => `
       <div class="msg ${m.role === 'assistant' ? 'msg-j' : 'msg-u'}">
         <div class="msg-who">${m.role === 'assistant' ? 'JARVIS' : 'YOU'}</div>
@@ -376,11 +441,17 @@ export class HUDScreen {
     stream.getTracks().forEach((t) => t.stop())
     const blob = new Blob(this.audioChunks, { type: 'audio/wav' })
 
+    const sessionId = this.chatStore.getActiveId()
+    if (!sessionId) {
+      this.appendSystemMessage('assistant', 'System error: no active chat. Create or select a chat first.')
+      return
+    }
+
     this.appendSystemMessage('user', '🎙 Voice message')
     this.setTyping(true)
 
     try {
-      const audioBlob = await sendVoiceAudio(blob)
+      const audioBlob = await sendVoiceAudio(sessionId, blob)
       const audioUrl = URL.createObjectURL(audioBlob)
       this.appendSystemMessage('assistant', '🔊 Voice response', audioUrl)
     } catch (err) {
