@@ -35,7 +35,7 @@ All components run locally. SearXNG is the only outbound dependency and is also 
 |---|---|
 | Backend | FastAPI (Python) |
 | Speech-to-Text | [faster-whisper](https://github.com/SYSTRAN/faster-whisper) – Whisper `base` model |
-| LLM | [Ollama](https://ollama.com) — Qwen 3.5 9B (primary), Qwen 2.5 7B (topic gen), Gemma 4 (response synthesis) |
+| LLM | [Ollama](https://ollama.com) — Qwen 3.5 9B (primary), Qwen 2.5 7B (topic gen), Gemma 4 12B (response synthesis) |
 | Text-to-Speech | [Coqui TTS](https://github.com/coqui-ai/TTS) – Tacotron2-DDC |
 | Web Search | [SearXNG](https://searxng.org) (self-hosted, port 8888) |
 | Database | PostgreSQL via SQLAlchemy + Alembic |
@@ -88,9 +88,9 @@ The LLM can invoke tools mid-response. Tool results are fed back into context an
 ### Pull Ollama models
 
 ```bash
-ollama pull qwen2.5:7b
-ollama pull qwen2.5-coder:14b
-ollama pull gemma4
+ollama pull qwen3.5:9b    # main model: answers and tool calling
+ollama pull qwen2.5:7b    # chat topic generation
+ollama pull gemma4:12b    # final response synthesis after tool calls
 ```
 
 ### Start PostgreSQL (Docker)
@@ -124,7 +124,7 @@ If port 5432 is already used by a local Postgres, stop it or change the host por
 ### Backend
 
 ```bash
-pip install faster-whisper TTS requests python-multipart fastapi uvicorn sqlalchemy alembic psycopg2-binary ollama
+pip install -r requirements.txt   # pinned versions (includes the setuptools pin TTS needs)
 
 (cd app/db && alembic upgrade head)   # run DB migrations
 cd app
