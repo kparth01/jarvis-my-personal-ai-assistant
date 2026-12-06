@@ -14,17 +14,23 @@ class QwenHandler(ModelHandlerBase):
 
         if final_content["type"] == "json":
             result = final_content["content"]
-            return ModelResponse(
-                    type="tool_call",
-                    tool_calls=[
-                        ToolCallResult(
-                            name=result["tool_calls"][0]["name"],
-                            arguments=result["tool_calls"][0]["arguments"]
-                        )
-                    ],
-                    content=result["content"]
-                )
-        
+            if len(result["tool_calls"]) > 0:
+                return ModelResponse(
+                        type="tool_call",
+                        tool_calls=[
+                            ToolCallResult(
+                                name=result["tool_calls"][0]["name"],
+                                arguments=result["tool_calls"][0]["arguments"]
+                            )
+                        ],
+                        content=result["content"]
+                    )
+            else:
+                return ModelResponse(
+                        type="text",
+                        tool_calls=None,
+                        content=result["content"]
+                    )
         return ModelResponse(type="text", content=final_content["content"])
     
     
@@ -32,16 +38,23 @@ class QwenHandler(ModelHandlerBase):
         final_content = None
         try:
             if response.message:
-                final_content = {
-                    "content": response.message.content,
-                    "thinking": response.message.thinking,
-                    "tool_calls": [
-                        {
-                            "name": response.message.tool_calls[0].function.name,
-                            "arguments": response.message.tool_calls[0].function.arguments,
-                        }
-                    ]
-                }
+                if response.message.tool_calls is not None:
+                    final_content = {
+                        "content": response.message.content,
+                        "thinking": response.message.thinking,
+                        "tool_calls": [
+                            {
+                                "name": response.message.tool_calls[0].function.name,
+                                "arguments": response.message.tool_calls[0].function.arguments,
+                            }
+                        ]
+                    }
+                else:
+                    final_content = {
+                        "content": response.message.content,
+                        "thinking": response.message.thinking,
+                        "tool_calls": []
+                    }
                 return {"type": "json", "content": final_content}
         except Exception:
             return {"type": "str", "content": "Couldn't process the AI response. Please try again later."}

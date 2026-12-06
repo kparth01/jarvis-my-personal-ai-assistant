@@ -54,11 +54,17 @@ async def chat(session_id: str = Form(...), audio: UploadFile = File(...)) -> Fi
     transcript = stt.generate_transcript(input_path)
     print("transcript", transcript)
 
+    message: UserMessage = UserMessage(role="user", 
+                                       content=transcript, 
+                                       session_id=session_id)
+
     chat_history = get_chat_history(session_id)
     conv_hist = json.loads(chat_history.get("messages") or "[]")
         
     reply_text, topic = llm.generate_response(transcript=transcript,
                                          conv_hist=conv_hist)
+
+    chat: Chat = update_chat(message, reply_text, topic)
     
     tts.generate_voice(llm_input=reply_text, output_path=output_path)
 
