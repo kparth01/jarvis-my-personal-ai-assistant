@@ -1,6 +1,6 @@
 import os
 import json
-from fastapi import FastAPI, UploadFile, File
+from fastapi import FastAPI, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
@@ -42,7 +42,7 @@ async def health():
 
 
 @app.post("/audio")
-async def chat(audio: UploadFile = File(...)) -> FileResponse:
+async def chat(session_id: str = Form(...), audio: UploadFile = File(...)) -> FileResponse:
     # save incoming audio
     uuid = uuid_lib.uuid4()
     input_path = os.path.join(OUTPUT_DIR, f"request_{uuid}.wav")
@@ -52,8 +52,15 @@ async def chat(audio: UploadFile = File(...)) -> FileResponse:
         shutil.copyfileobj(audio.file, f)
 
     transcript = stt.generate_transcript(input_path)
-    response_llm = llm.generate_response(transcript=transcript)
-    tts.generate_voice(llm_input=response_llm, output_path=output_path)
+    print("transcript", transcript)
+
+    chat_history = get_chat_history(session_id)
+    conv_hist = json.loads(chat_history.get("messages") or "[]")
+        
+    reply_text, topic = llm.generate_response(transcript=transcript,
+                                         conv_hist=conv_hist)
+    
+    tts.generate_voice(llm_input=reply_text, output_path=output_path)
 
     # cleanup input
     os.remove(input_path)
@@ -122,7 +129,7 @@ async def chat_history(message: UserMessage):
     """Return historic messages for selected chats based on session id"""
     chat_messages_hist = get_chat_history(message.session_id)
     if chat_messages_hist.get("messages") is not None and len(str(chat_messages_hist.get("messages"))) > 0:
-        messages_ob = json.loads(chat_messages_hist.get("messages"))
+        messages_ob = json.loads(chat_messages_hist.get("messages") or "[]")
     else:
         messages_ob = []
 

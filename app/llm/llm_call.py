@@ -11,7 +11,6 @@ from llm.qwen_handler import QwenHandler
 MAX_ATTEMPT = 99
 
 QWEN_SMART_MODEL = "qwen3.5:9b"
-QWEN_SMALL_MODEL = "qwen2.5-coder:14b"
 QWEN_GENERAL = "qwen2.5:7b"
 RESPONSE_MODEL = "gemma4:12b"
 
@@ -33,7 +32,10 @@ You have access to the following tools:
 You must use tools over guessing or hallucinating.
 """
 
-SYSTEM_MESSAGE = MY_INFO + TOOL_INSTRUCTION + " \nYour final spoken reply must be plain-text. No JSON, no markdown, no formatting."
+SYSTEM_MESSAGE = MY_INFO + TOOL_INSTRUCTION + " \n"
+"If the user greets you, greet them back warmly. "
+"If the user says bye, tata, see you later, respond with a warm farewell. "
+"Your final spoken reply must be plain-text. No JSON, no markdown, no formatting."
 
 
 tool_schemas = [
@@ -250,6 +252,8 @@ class LLMCall():
             })
 
 
+        used_tools = False
+
         for step in range(0, MAX_ATTEMPT):
 
             response = chat(model=self.active_model, 
@@ -269,16 +273,22 @@ class LLMCall():
 
 
             if step > 0 and model_response.tool_calls is None:
-                self.context.append({
-                    "role": "user",
-                    "content": f"Summarize this final response from all the context in 2-3 sentence in professional tone. Don't put codes there."
-                })
-
-                final_response = chat(model=RESPONSE_MODEL, messages=self.context)
-
-                text = final_response.message.content
-                self.context.append({ "role": "assistant", "content": text})
+                if not used_tools:
+                    # greeting / plain question: use the model's reply as-is
+                    text = (model_response.content or "").strip()
+                else:
+                    # tools ran: let Gemma turn the tool results into a short answer
+                    self.context.append({
+                        "role": "user",
+                        "content": "Using the tool results above, answer my last request "
+                                   "in 2-3 plain sentences, professional tone. No code."
+                    })
+                    text = chat(model=RESPONSE_MODEL, messages=self.context).message.content
+                self.context.append({"role": "assistant", "content": text})
                 return text, topic
+
+            
+            used_tools = True
 
             if model_response.tool_calls:
                 self.context.append(self.to_ollama_message(model_response))
@@ -311,6 +321,10 @@ class LLMCall():
                         })
 
                     # tool_response = " ".join(tool_result) if len(tool_result) > 0 else "" 
+
+        text = "I couldn't complete that request. Please try again."
+        self.context.append({"role": "assistant", "content": text})
+        return text, topic
 
     
     def to_ollama_message(self, response: ModelResponse) -> dict:
